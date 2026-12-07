@@ -151,6 +151,7 @@ myProblem.Init = function(self, o)
 	self.omegaIn = o.omegaIn
 	self.dWall = o.dWall
 	self.omegaWall = o.omegaWall
+	self.ablOffset = o.ablOffset
 
 	
 	--Material Properties
@@ -329,8 +330,8 @@ myProblem.GetCaseDefaults = function(self, problem)
 			pre_smoothLim = 2,
 			post_smoothLim = 2,
 			baseSolverLim = "SuperLu",
-			LinAbsDefectLim = 1e-12,
-			LinRedDefectLim = 1e-12,
+			LinAbsDefectLim = 1e-8,
+			LinRedDefectLim = 1e-7,
 			
 			
 			DTLimex=1e-03,
@@ -782,6 +783,10 @@ myProblem.RegisterCallbacks = function(self)
 
 	local function inletSpeed(height)
 		if self.problem == "avalanche" then return 0.0 end
+		
+		if self.ablOffset > 0.0 then
+			height = height + self.ablOffset
+        end
 
 		if self.problem == "flatbed" then
 			height = math.max(height - self.H_0, 0.0)
@@ -791,12 +796,7 @@ myProblem.RegisterCallbacks = function(self)
 
 		return (uStar/kappa) * math.log(1.0 + height/z0)
 	end
-	local function InflowVel2d(x, y, t) return inletSpeed(y), 0.0 end
-	local function InflowVel3d(x, y, z, t) return inletSpeed(z), 0.0, 0.0 end
 	
-	------------------------------------------------------------
-	-- Volume Fraction
-	------------------------------------------------------------
 	local function flatBedC(z)
 		local h = self.H_0
 		local width = 0.5
@@ -804,8 +804,27 @@ myProblem.RegisterCallbacks = function(self)
 		local s = (z - h + 0.5*width) / width
 		s = math.max(0.0, math.min(1.0, s))
 
-		return 1.0 - s*s*(3.0 - 2.0*s)
+		return (1.0 - s*s*(3.0 - 2.0*s))*self.c_init
 	end
+	
+	local function InflowVel2d(x, y, t)
+		local U = inletSpeed(y)
+		if self.problem == "flatbed" then
+			U = U * (1.0 - flatBedC(y))
+		end
+		return U, 0.0
+	end
+	local function InflowVel3d(x, y, z, t)
+		local U = inletSpeed(z)
+		if self.problem == "flatbed" then
+			U = U * (1.0 - flatBedC(z))
+		end
+		return U, 0.0, 0.0
+	end
+	
+	------------------------------------------------------------
+	-- Volume Fraction
+	------------------------------------------------------------
 	local function FlatBedC2d(x, y, t) return flatBedC(y) end
 	local function FlatBedC3d(x, y, z, t) return flatBedC(z) end
 	
@@ -851,17 +870,32 @@ myProblem.RegisterCallbacks = function(self)
 	end
 
 	local function InletOmega2d(x, y, t)
+
 		if self.problem == "flatbed" then
-			y = math.max(y - self.H_0, 0.0)
+			local h = math.max(y - self.H_0, 0.25)
+			local omegaAir = uStar / (kappa * math.sqrt(betaStar) * (h + z0))
+
+			local c = flatBedC(y)
+
+			return (1.0 - c)*omegaAir + c*self.omegaWall
 		end
-		return uStar / (kappa * math.sqrt(betaStar) * (y + z0))
+
+		return uStar / (kappa * math.sqrt(betaStar) * (math.max(y, 0.0) + self.ablOffset + z0))
 	end
 
 	local function InletOmega3d(x, y, z, t)
+
 		if self.problem == "flatbed" then
-			z = math.max(z - self.H_0, 0.0)
+			local h = math.max(z - self.H_0, 0.25)
+			local omegaAir = uStar /
+				(kappa * math.sqrt(betaStar) * (h + z0))
+
+			local c = flatBedC(z)
+
+			return (1.0 - c)*omegaAir + c*self.omegaWall
 		end
-		return uStar / (kappa * math.sqrt(betaStar) * (z + z0))
+
+		return uStar / (kappa * math.sqrt(betaStar) * (math.max(z, 0.0) + self.ablOffset + z0))
 	end
 	
 	local function WallDistance2d(x, y, t)
@@ -998,6 +1032,7 @@ myProblem.RegisterCallbacks = function(self)
 
 	local function InitialOmega2d(x, y, t)
 		if self.problem == "avalanche" then return InletOmega2d(x, y, t) end
+		if self.problem == "flatbed" then return InletOmega2d(x, y, t) end
 
 		local weight = initialAirWeight2d(x, y)
 
@@ -1006,6 +1041,7 @@ myProblem.RegisterCallbacks = function(self)
 
 	local function InitialOmega3d(x, y, z, t)
 		if self.problem == "avalanche" then return InletOmega3d(x, y, z, t) end
+		if self.problem == "flatbed" then return InletOmega3d(x, y, z, t) end
 
 		local weight = initialAirWeight3d(x, y, z)
 
@@ -1055,6 +1091,16 @@ myProblem.Clousures = function (self,u,Inner_total)
 	--self.gamma = gamma
 	
 	
+	--------------------------------------------------------------
+	-- Nodal velocity-gradient reconstruction for SST
+	--------------------------------------------------------------
+	self.NodalVelocityGradient = nil
+
+	if self.turbViscMethod == "komegaSST" then
+		self.NodalVelocityGradient = NodalVelocityGradientFV1(self.approxSpace, u)
+	end
+	
+	
 	-------------------------------------------------------------- WallDistanceFunction for komegaSST
 	
 	local WallDistance = nil
@@ -1063,6 +1109,21 @@ myProblem.Clousures = function (self,u,Inner_total)
 		WallDistance:set_phase_parameters(InterfaceValues)
 	end
 	self.WallDistance = WallDistance
+	
+	self.WallDistanceSST = self.WallDistance
+
+if self.turbViscMethod == "komegaSST" and self.ablOffset > 0.0 then
+
+    local DistanceOffset = ConstUserNumber(self.ablOffset)
+
+    local ShiftedDistance = ScaleAddLinkerNumber()
+
+    ShiftedDistance:add(1.0, self.WallDistance)
+    ShiftedDistance:add(1.0, DistanceOffset)
+
+    self.WallDistanceSST = ShiftedDistance
+
+end
 	
 	---------------------------------------------------------------------- Density
 	local Density = nil
@@ -1340,8 +1401,10 @@ myProblem.UpdateParameters = function (self)
 	end
 	if self.turbViscMethod == "komegaSST" then
 		self.WallDistance:update()
+		if self.NodalVelocityGradient ~= nil then
+			self.NodalVelocityGradient:update()
+		end
 	end
-	--self.gamma:update()
 	self.RelVel:update()
 	if self.boolSlipDiff then
 		self.SlipDiff:update()
@@ -1435,29 +1498,46 @@ myProblem.TurbulenceDiscretization = function (self)
 	local kAmbient = 0--1.0e-6 * Uref * Uref
 	local omegaAmbient = 0--5.0 * Uref / Lref
 
+	if self.NodalVelocityGradient ~= nil then
+		self.TurbulenceDisc:set_velocity_gradient(self.NodalVelocityGradient)
+	else
+		self.TurbulenceDisc:set_velocity_gradient(self.NavierStokesDisc:velocity_grad())
+	end
+------------------------------------------------------------
+-- Analytical velocity gradient for SST equilibrium test
+------------------------------------------------------------
+
+	local kappa = self.K_von_karman
+	local z0 = self.roughness_length
+	local d0 = self.ablOffset
+
+	local uStar = kappa * self.inflow / math.log(1.0 + 20.0/z0)
+	
 	self.TurbulenceDisc:set_velocity(self.NavierStokesDisc:velocity_ip())
+	
+	-- Temporary SST reaction-diffusion stability test
+	self.TurbulenceDisc:set_velocity({0.0, 0.0})
+	
 	self.TurbulenceDisc:set_upwind(self.upwind_m)
-	self.TurbulenceDisc:set_velocity_gradient(self.NavierStokesDisc:velocity_grad())
-	--self.TurbulenceDisc:set_wall_distance("WallDistance")
-	self.TurbulenceDisc:set_wall_distance(self.WallDistance)
-	--self.TurbulenceDisc:set_kinematic_viscosity(self.KinMixViscosity)
-	self.TurbulenceDisc:set_kinematic_viscosity(self.nu_a)
+	self.TurbulenceDisc:set_wall_distance(self.WallDistanceSST)
+	self.TurbulenceDisc:set_wall_function(true,self.K_von_karman,self.roughness_length)
+	self.TurbulenceDisc:set_kinematic_viscosity(self.KinMixViscosity)
 
 	self.TurbulenceDisc:set_linearize_turbulent_viscosity(true)
 	self.TurbulenceDisc:set_linearize_destruction_coupling(true)
 	self.TurbulenceDisc:set_linearize_f2(true)
-	self.TurbulenceDisc:set_cross_diffusion_linearization(1)
+	self.TurbulenceDisc:set_cross_diffusion_linearization(3)
 	self.TurbulenceDisc:set_f1_regularization_length(1.0e-4)
 	self.TurbulenceDisc:set_linearize_exported_viscosity(true)
 	self.TurbulenceDisc:set_full_stress_production(true)
 	self.TurbulenceDisc:set_volume_fraction(self.NavierStokesDisc:volume_fraction())
 	self.TurbulenceDisc:set_turbulence_penalty(self.interface_value, 100000.0, 1000.0, 0.0, self.omegaWall)
 	
-	self.TurbulenceDisc:set_linearize_k_production_coupling(false)
+	self.TurbulenceDisc:set_linearize_k_production_coupling(true)
 	self.TurbulenceDisc:set_sustaining_terms(kAmbient, omegaAmbient)
-	
 	self.TurbulenceDisc:set_linearize_velocity_gradient_scvf(false)
 	self.TurbulenceDisc:set_linearize_velocity_gradient_scv(false)
+	self.TurbulenceDisc:set_omega_reaction_integration(true)
 	
 	print("Space Discretization (k-OMEGA SST) DONE")
 	
@@ -1484,12 +1564,27 @@ myProblem.CreateBoundaryConditions = function(self, NavierStokesDisc, geometry)
         outlet:set_phase_parameters(self.InterfaceValues)
         table.insert(boundaries, outlet)
         
-		local wall = NavierStokesWall(NavierStokesDisc)
-		wall:add("Bottom,BottomLeft,BottomRight")
-		if self.dim == 3 then
-			wall:add("BottomFront,BottomBack")
-        end
-		table.insert(boundaries, wall)
+		if true then --self.ablOffset > 0.0 then
+
+			inlet:add("SandInflow", "SandInflow", "Bottom,BottomLeft,BottomRight")
+
+			if self.dim == 3 then
+				inlet:add("SandInflow", "SandInflow", "BottomFront,BottomBack")
+			end
+
+		else
+
+			local wall = NavierStokesWall(NavierStokesDisc)
+
+			wall:add("Bottom,BottomLeft,BottomRight")
+
+			if self.dim == 3 then
+				wall:add("BottomFront,BottomBack")
+			end
+
+			table.insert(boundaries, wall)
+
+		end
 		
 		dirichlet:add(0.0, "c", "Left,Top")
 		if self.dim == 3 then
@@ -1517,7 +1612,7 @@ myProblem.CreateBoundaryConditions = function(self, NavierStokesDisc, geometry)
         end
 		table.insert(boundaries, wall)
 		
-		dirichlet:add("FlatBedC", "c", "Left")
+		dirichlet:add("FlatBedC", "c", "Left,Right")
 		dirichlet:add(0.0, "c", "Top")
 		if self.dim == 3 then
 			dirichlet:add(0.0, "c", "Back,Front")
@@ -1573,24 +1668,23 @@ myProblem.CreateBoundaryConditions = function(self, NavierStokesDisc, geometry)
 				RANSBnd:add("InletOmega", "omega", "Back,Front")
 			end
 			
-			RANSBnd:add(0.0, "k", "Bottom,BottomLeft,BottomRight")
-			RANSBnd:add(self.omegaWall, "omega", "Bottom,BottomLeft,BottomRight")
+			RANSBnd:add("InletK", "k", "Bottom,BottomLeft,BottomRight")
+			RANSBnd:add("InletOmega", "omega", "Bottom,BottomLeft,BottomRight")
+			--RANSBnd:add(30.64, "omega","Bottom,BottomLeft,BottomRight")
+
 			if self.dim == 3 then
-				RANSBnd:add(0.0, "k", "BottomFront,BottomBack")
-				RANSBnd:add(self.omegaWall, "omega", "BottomFront,BottomBack")
+				RANSBnd:add("InletK", "k", "BottomFront,BottomBack")
+				RANSBnd:add("InletOmega", "omega", "BottomFront,BottomBack")
 			end
 			
-			RANSBnd:add("InletK", "k", "Right")
-			RANSBnd:add("InletOmega", "omega", "Right")
+			--RANSBnd:add("InletK", "k", "Right")
+			--RANSBnd:add("InletOmega", "omega", "Right")
 			
-			--local neumannK = NeumannBoundaryFV1("k")
-			--neumannK:add(0.0, "Right", "Inner,Inner2")
-			--table.insert(boundaries, neumannK)
-
-			--local neumannOmega = NeumannBoundaryFV1("omega")
-			--neumannOmega:add(0.0, "Right", "Inner,Inner2")
-			--table.insert(boundaries, neumannOmega)
 			
+			--[[local turbulenceOutlet = RANSTurbulenceOutflowFV1({"k", "omega"}, geometry.innerSubsets)
+			turbulenceOutlet:set_velocity(NavierStokesDisc:velocity_ip())
+			turbulenceOutlet:add("Right")
+			table.insert(boundaries, turbulenceOutlet)]]
 			
 		else
 			RANSBnd:add(0.0, "k", geometry.boundaries)
@@ -2056,7 +2150,9 @@ myProblem.OutputParameters = function (self)
 	out:select(self.NavierStokesDisc:particle_pressure_grad(), "DPs")
 	out:select(self.NavierStokesDisc:volume_fraction_grad(), "DC")
 	out:select(self.NavierStokesDisc:velocity_grad(), "Gamma")
-	--out:select(self.gamma, "MeanGamma")
+	if self.NodalVelocityGradient ~= nil then
+		out:select(self.NodalVelocityGradient, "MeanGamma")
+	end
 	if (self.boolSlipDiff) then
 		out:select_element(self.SlipDiff, "SlipDiff")
 	else
@@ -2069,7 +2165,16 @@ myProblem.OutputParameters = function (self)
 	out:select_element(self.SatSaltFlux,"SatSaltFlux" )
 	out:select_element(self.AvalancheFlux,"AvalancheFlux" )
 	if self.turbViscMethod=="komegaSST" then
-		out:select (self.WallDistance, "WallDistance")
+		out:select(self.WallDistanceSST, "WallDistance")
+		
+		out:select(self.TurbulenceDisc:sst_diagnostic(0), "SST_F1")
+		out:select(self.TurbulenceDisc:sst_diagnostic(1), "SST_F2")
+		out:select(self.TurbulenceDisc:sst_diagnostic(2), "SST_CDkw")
+		out:select(self.TurbulenceDisc:sst_diagnostic(3), "SST_CrossDiff")
+		out:select(self.TurbulenceDisc:sst_diagnostic(4), "SST_Pk")
+		out:select(self.TurbulenceDisc:sst_diagnostic(5), "SST_Dk")
+		out:select(self.TurbulenceDisc:sst_diagnostic(6), "SST_Pomega")
+		out:select(self.TurbulenceDisc:sst_diagnostic(7), "SST_Domega")
 	end
 
 	print("Output file setting DONE")
@@ -2406,7 +2511,7 @@ myProblem.SolveNonlinearProblem = function (self, u, solver, op, solTimeSeries, 
             
             
             
-            CFL=cflNumber(u,do_dt)                                              -- compute CFL number
+            --CFL=cflNumber(u,do_dt)                                              -- compute CFL number
             print("DT=" .. do_dt .. "");
             print("Time=" .. Local_Time .. "");
             
@@ -2579,6 +2684,167 @@ myProblem.SolveNonlinearProblemLimex = function (self, u, limex, NLSolver, time_
 	else
 		return Newton_Steps, Newton_Steps_fail, linsolver_calls_step, linsolver_steps_step, 0
 	end
+end
+
+--------------------------------------------------------------------------------
+-- CheckSSTEquilibrium
+--------------------------------------------------------------------------------
+
+myProblem.CheckSSTEquilibrium = function(self, domainDisc, u, folder)
+
+    ------------------------------------------------------------
+    -- Check configuration
+    ------------------------------------------------------------
+
+    if self.turbViscMethod ~= "komegaSST" then
+        error("CheckSSTEquilibrium: SST turbulence model required.")
+    end
+
+    if self.problem ~= "flow" or self.H_0 ~= 0.0 then
+        error("CheckSSTEquilibrium: Pure-air flow required.")
+    end
+
+    if self.ablOffset == nil or self.ablOffset <= 0.0 then
+        error("CheckSSTEquilibrium: Positive ABL offset required.")
+    end
+
+    print("============================================================")
+    print("SST DISCRETE EQUILIBRIUM TEST")
+    print("ABL offset: " .. self.ablOffset)
+    print("============================================================")
+
+	------------------------------------------------------------
+	-- Initialize analytical equilibrium solution
+	------------------------------------------------------------
+
+	local kappa = self.K_von_karman
+	local betaStar = 0.09
+	local z0 = self.roughness_length
+	local zref = 20.0
+	local d0 = self.ablOffset
+
+	local uStar = kappa * self.inflow /
+		math.log(1.0 + zref/z0)
+
+	local kRef = uStar*uStar / math.sqrt(betaStar)
+
+	local function equilibriumU(height)
+		return (uStar/kappa) * math.log(1.0 + (height+d0)/z0)
+	end
+
+	local function equilibriumOmega(height)
+		return uStar / (kappa*math.sqrt(betaStar)*(height+d0+z0))
+	end
+
+	if self.dim == 2 then
+
+		function SSTEquilibriumU(x, y, t)
+			return equilibriumU(y)
+		end
+
+		function SSTEquilibriumOmega(x, y, t)
+			return equilibriumOmega(y)
+		end
+
+	else
+
+		function SSTEquilibriumU(x, y, z, t)
+			return equilibriumU(z)
+		end
+
+		function SSTEquilibriumOmega(x, y, z, t)
+			return equilibriumOmega(z)
+		end
+
+	end
+
+	u:set(0.0)
+
+	Interpolate("SSTEquilibriumU", u, "u")
+	Interpolate(0.0, u, "v")
+
+	if self.dim == 3 then
+		Interpolate(0.0, u, "w")
+	end
+
+	Interpolate(0.0, u, "p")
+	Interpolate(0.0, u, "c")
+	Interpolate(kRef, u, "k")
+	Interpolate("SSTEquilibriumOmega", u, "omega")
+
+	------------------------------------------------------------
+	-- Print analytical bottom values
+	------------------------------------------------------------
+
+	print("SST equilibrium reference values:")
+	print("uStar        = " .. uStar)
+	print("Bottom u     = " .. equilibriumU(0.0))
+	print("Bottom k     = " .. kRef)
+	print("Bottom omega = " .. equilibriumOmega(0.0))
+
+    ------------------------------------------------------------
+    -- Enforce boundary conditions
+    ------------------------------------------------------------
+
+    domainDisc:adjust_solution(u)
+
+    ------------------------------------------------------------
+    -- Update state-dependent parameters
+    ------------------------------------------------------------
+
+    self:UpdateParameters()
+
+    ------------------------------------------------------------
+    -- Export analytical equilibrium solution
+    ------------------------------------------------------------
+
+    local out = self:OutputParameters()
+
+    out:print_subsets( folder .. "/SST_Equilibrium_Solution", u, self.geometry.allSubsets, 0, 0.0, true )
+
+    ------------------------------------------------------------
+    -- Assemble stationary defect
+    ------------------------------------------------------------
+
+    local defect = u:clone()
+    defect:set(0.0)
+
+    domainDisc:assemble_defect(defect, u)
+
+    ------------------------------------------------------------
+    -- Export stationary defect
+    ------------------------------------------------------------
+
+    local outDefect = VTKOutput()
+
+    outDefect:clear_selection()
+    outDefect:select_all(false)
+
+    outDefect:select_nodal("u", "Defect_U")
+    outDefect:select_nodal("v", "Defect_V")
+
+    if self.dim == 3 then
+        outDefect:select_nodal("w", "Defect_W")
+    end
+
+    outDefect:select_nodal("p", "Defect_P")
+    outDefect:select_nodal("c", "Defect_C")
+    outDefect:select_nodal("k", "Defect_K")
+    outDefect:select_nodal("omega", "Defect_Omega")
+
+    outDefect:print_subsets(
+        folder .. "/SST_Equilibrium_Defect",
+        defect,
+        self.geometry.allSubsets,
+        0,
+        0.0,
+        true
+    )
+
+    print("============================================================")
+    print("SST_DISCRETE_EQUILIBRIUM_TEST_DONE")
+    print("============================================================")
+
 end
 
 myProblem.CheckJacobian = function(self, domainDisc, u, perturbFct, solveLinearSystem)

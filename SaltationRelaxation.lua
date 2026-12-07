@@ -7,6 +7,17 @@
 
 local SaltationRelaxation = {}
 
+local function saturated_flux(x)
+    return 1.0 + 0.5 * math.sin(0.5 * x)
+end
+
+local function exact_solution(x)
+    return 1.0
+        + 0.4 * math.sin(0.5 * x)
+        - 0.2 * math.cos(0.5 * x)
+        - 0.6 * math.exp(-x)
+end
+
 local function scalar_class(name, suffix)
     local cls = _G[name .. suffix]
     assert(cls, "SaltationRelaxation: missing UG4 class " .. name .. suffix)
@@ -43,8 +54,18 @@ function SaltationRelaxation.Create(dom, dim)
     saltDisc:set_diffusion(0.0)
     saltDisc:set_velocity(velocity)
     saltDisc:set_reaction_rate(1.0)
-    saltDisc:set_source(1.0)
-    saltDisc:set_upwind(FullUpwind())
+
+	if dim == 2 then
+		saltDisc:set_source(function(x, y, t)
+			return saturated_flux(x)
+		end)
+	else
+		saltDisc:set_source(function(x, y, z, t)
+			return saturated_flux(x)
+		end)
+	end
+
+	saltDisc:set_upwind(FullUpwind())
 
     local domainSalt = scalar_class("DomainDiscretization", suffix)(approxSalt)
 	domainSalt:add(saltDisc)
@@ -86,7 +107,7 @@ function SaltationRelaxation.Solve(salt)
 
     local solver = scalar_class("BiCGStab", "CPU1")()
     solver:set_preconditioner(scalar_class("ILU", "CPU1")())
-    solver:set_convergence_check(scalar_class("ConvCheck", "CPU1")(200, 1.0e-8, 1.0e-8, true))
+    solver:set_convergence_check(scalar_class("ConvCheck", "CPU1")(1000, 1.0e-8, 1.0e-8, true))
     assert(solver:init(A, q), "SaltationRelaxation: solver initialization failed")
     assert(solver:apply(q, b), "SaltationRelaxation: linear solve failed")
 
@@ -98,16 +119,16 @@ function SaltationRelaxation.Validate(salt,vtk_folder)
 
     local q = salt.solution
 
-    -- Analytical solution
-    if salt.dim == 2 then
-        _G.SaltationExact = function(x, y, t)
-            return 1.0 - 0.8 * math.exp(-x)
-        end
-    else
-        _G.SaltationExact = function(x, y, z, t)
-            return 1.0 - 0.8 * math.exp(-x)
-        end
-    end
+	-- Analytical solution
+	if salt.dim == 2 then
+		_G.SaltationExact = function(x, y, t)
+			return exact_solution(x)
+		end
+	else
+		_G.SaltationExact = function(x, y, z, t)
+			return exact_solution(x)
+		end
+	end
 
     -- Maximum nodal error on Bottom
 	local maxError = MaxError("SaltationExact", q, "q", "Bottom," .. salt.boundarySubsets, 0.0)

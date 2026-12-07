@@ -72,10 +72,10 @@ if( TemporalSize > num_rows-1) then print ("TemporalSize larger than rows in inp
 if( simCase+1 > num_rows-1) then print ("Simulation case larger than rows in input parametrs."); exit(); end
 
 
-inflow       = InValues[simCase+2][1]
-H_0          = InValues[simCase+2][2]
-W0           = InValues[simCase+2][3]
-SlipVelValue = InValues[simCase+2][4]
+inflow       = util.GetParamNumber("-inflow",  InValues[simCase+2][1], "inflow")
+H_0          = util.GetParamNumber("-H_0",     InValues[simCase+2][2], "Dune Heigt")
+W0           = util.GetParamNumber("-W0",      InValues[simCase+2][3], "Dune width")
+SlipVelValue = util.GetParamNumber("-SlipVel", InValues[simCase+2][4], "Slip factor")
 
 print("Inflow = " ..inflow.."m/s")
 print("Heigh = " ..H_0.. "m.")
@@ -236,7 +236,8 @@ params =
 	beta1 = 0.075,
 	kIn = 1.0e-4,
 	omegaIn = 1.0,
-	dWall = 0.35,
+	dWall = 0.078125,
+	ablOffset = util.GetParamNumber("-ablOffset",0.0),
 	
 
 	--Material Properties
@@ -269,7 +270,7 @@ params =
 	FricMu_2=0.64,
 	I_0 = 0.279,
 	gravity = -9.81,
-	K_von_karman = 0.4,
+	K_von_karman = 0.408248290463863,
 	
 	
 }
@@ -450,6 +451,14 @@ out = myProblem:OutputParameters()
 
 
 ------------------------------------------------------------------------------------------
+-- SST discrete equilibrium test
+------------------------------------------------------------------------------------------
+
+--myProblem:CheckSSTEquilibrium(domainDisc, u, folder_vtk)
+--exit()
+
+
+------------------------------------------------------------------------------------------
 -- Steady State Solution
 ------------------------------------------------------------------------------------------
 print("Calculating SteadyState")
@@ -470,8 +479,14 @@ if params.doSteadyState and step == 0 and not myProblem.loadedCheckPoint then
 	end
 	if params.turbViscMethod == "komegaSST" then
 		NewtonSolverSteady:add_step_update(myProblem.WallDistance)
-		myProblem.NavierStokesDisc:set_viscosity_continuation(1.0, 50, true)
-		NewtonSolverSteady:add_inner_step_update(myProblem.NavierStokesDisc)
+		if myProblem.NodalVelocityGradient ~= nil then
+			NewtonSolverSteady:add_inner_step_update(myProblem.NodalVelocityGradient)
+		end
+		--[[if(not myProblem.loadedCheckPoint) then
+			myProblem.NavierStokesDisc:set_viscosity_continuation(5.0, 10, true)
+			NewtonSolverSteady:add_inner_step_update(myProblem.NavierStokesDisc)
+		end]]
+
 	end
 
 	if params.turbViscMethod=="dyn" or params.turbViscMethod=="sma" then
@@ -531,8 +546,14 @@ elseif params.turbViscMethod == "komegaSST" then
 
 	if params.timeMethod == "limex" then
 		NLSolver:add_step_update(myProblem.WallDistance)
+		if myProblem.NodalVelocityGradient ~= nil then
+			NLSolver:add_step_update(myProblem.NodalVelocityGradient)
+		end
 	else
 		NLSolver:add_inner_step_update(myProblem.WallDistance)
+		if myProblem.NodalVelocityGradient ~= nil then
+			NLSolver:add_inner_step_update(myProblem.NodalVelocityGradient)
+		end
 	end
 
 end
@@ -566,7 +587,15 @@ else
 		
 end
 
+-- Temporary SST perturbation test
+--[[do
+    local uSteady = u:clone()
 
+    ScaleGF(u, uSteady, {1.0, 1.0, 1.0, 1.0, 0.99, 1.0})
+
+    domainDisc:adjust_solution(u)
+    u:enforce_consistent_type()
+end]]
 ------------------------------------------------------------------------------------------
 -- Printing Initial Conditions
 ------------------------------------------------------------------------------------------
