@@ -212,6 +212,7 @@ params =
 	boolAveNormal = util.GetParamBool("-boolAveNormal", true),
 	boolFixVel = util.GetParamBool("-boolFixVel", defaults.boolFixVel),
 	boolFixVol = util.GetParamBool("-boolFixVol", defaults.boolFixVol),
+	boolFixTurb = util.GetParamBool("-boolFixTurb", defaults.boolFixTurb),
 	boolMassTerm = util.GetParamBool("-boolMassTerm", true),
 	boolDensityMean = util.GetParamBool("-boolDensityMean", false),
 	
@@ -434,6 +435,13 @@ print("Initializing Values")
 local time, step, time_work_total = myProblem:InitializeSolution(u, folder_vtk)
 
 ------------------------------------------------------------------------------------------
+-- Logarithmic velocity-gradient reconstruction test
+------------------------------------------------------------------------------------------
+
+--myProblem:CheckLogarithmicGradient(u, folder_vtk)
+--exit()
+
+------------------------------------------------------------------------------------------
 -- Set up the solver
 ------------------------------------------------------------------------------------------
 print("Setting Solver")
@@ -457,6 +465,31 @@ out = myProblem:OutputParameters()
 --myProblem:CheckSSTEquilibrium(domainDisc, u, folder_vtk)
 --exit()
 
+if(params.boolFixVel) then
+	fixerVel = DirichletBoundary()
+	domainDisc:add(fixerVel)
+	fixerVel:invert_subset_selection()
+	fixerVel:add("u", "")
+	fixerVel:add("v", "")
+	fixerVel:add("p", "")
+	if params.dim == 3 then
+		fixerVel:add("w", "")
+	end
+end
+if(params.boolFixVol) then
+	fixerVol = DirichletBoundary()
+	domainDisc:add(fixerVol)
+	fixerVol:invert_subset_selection()
+	fixerVol:add("c", "")
+end
+
+if(params.boolFixTurb and params.turbViscMethod=="komegaSST") then
+	fixerTurb = DirichletBoundary()
+	domainDisc:add(fixerTurb)
+	fixerTurb:invert_subset_selection()
+	fixerTurb:add("k", "")
+	fixerTurb:add("omega", "")
+end
 
 ------------------------------------------------------------------------------------------
 -- Steady State Solution
@@ -516,23 +549,6 @@ if params.doSteadyState and step == 0 and not myProblem.loadedCheckPoint then
 	end
 end
 
-if(params.boolFixVel) then
-	fixer = DirichletBoundary()
-	domainDisc:add(fixer)
-	fixer:invert_subset_selection()
-	fixer:add("u", "")
-	fixer:add("v", "")
-	fixer:add("p", "")
-	if params.dim == 3 then
-		fixer:add("w", "")
-	end
-end
-if(params.boolFixVol) then
-	fixer = DirichletBoundary()
-	domainDisc:add(fixer)
-	fixer:invert_subset_selection()
-	fixer:add("c", "")
-end
 ------------------------------------------------------------------------------------------
 -- Updating attachments
 ------------------------------------------------------------------------------------------

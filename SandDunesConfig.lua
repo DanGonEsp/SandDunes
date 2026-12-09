@@ -125,6 +125,7 @@ myProblem.Init = function(self, o)
 	self.boolAveNormal = o.boolAveNormal
 	self.boolFixVel = o.boolFixVel
 	self.boolFixVol = o.boolFixVol
+	self.boolFixTurb = o.boolFixTurb
 	self.boolMassTerm = o.boolMassTerm
 	self.boolDensityMean = o.boolDensityMean
 	
@@ -219,6 +220,7 @@ myProblem.GetCaseDefaults = function(self, problem)
 			boolAveDiff = false,
 			boolFixVel = false,
 			boolFixVol = false,
+			boolFixTurb = false,
 			boolAveNormal = true,
 
 			rap = true,
@@ -263,6 +265,7 @@ myProblem.GetCaseDefaults = function(self, problem)
 			boolAveDiff = false,
 			boolFixVel = true,
 			boolFixVol = false,
+			boolFixTurb = false,
 			boolAveNormal = true,
 		
 			rap = true,
@@ -308,6 +311,7 @@ myProblem.GetCaseDefaults = function(self, problem)
 			boolAveDiff = true,
 			boolFixVel = false,
 			boolFixVol = false,
+			boolFixTurb = false,
 			boolAveNormal = true,
 		
 			rap = true,
@@ -1085,21 +1089,6 @@ end
 myProblem.Clousures = function (self,u,Inner_total)
 		
 	local InterfaceValues = self.InterfaceValues
-	-------------------------------------------------------------- VelocityGradMag
-
-	--local gamma = ShearStressFV1(self.approxSpace,u)
-	--self.gamma = gamma
-	
-	
-	--------------------------------------------------------------
-	-- Nodal velocity-gradient reconstruction for SST
-	--------------------------------------------------------------
-	self.NodalVelocityGradient = nil
-
-	if self.turbViscMethod == "komegaSST" then
-		self.NodalVelocityGradient = NodalVelocityGradientFV1(self.approxSpace, u)
-	end
-	
 	
 	-------------------------------------------------------------- WallDistanceFunction for komegaSST
 	
@@ -1112,18 +1101,33 @@ myProblem.Clousures = function (self,u,Inner_total)
 	
 	self.WallDistanceSST = self.WallDistance
 
-if self.turbViscMethod == "komegaSST" and self.ablOffset > 0.0 then
+	if self.turbViscMethod == "komegaSST" and self.ablOffset > 0.0 then
 
-    local DistanceOffset = ConstUserNumber(self.ablOffset)
+		local DistanceOffset = ConstUserNumber(self.ablOffset)
 
-    local ShiftedDistance = ScaleAddLinkerNumber()
+		local ShiftedDistance = ScaleAddLinkerNumber()
 
-    ShiftedDistance:add(1.0, self.WallDistance)
-    ShiftedDistance:add(1.0, DistanceOffset)
+		ShiftedDistance:add(1.0, self.WallDistance)
+		ShiftedDistance:add(1.0, DistanceOffset)
 
-    self.WallDistanceSST = ShiftedDistance
+		self.WallDistanceSST = ShiftedDistance
 
-end
+	end
+	-------------------------------------------------------------- VelocityGradMag
+
+	--local gamma = ShearStressFV1(self.approxSpace,u)
+	--self.gamma = gamma
+	
+	--------------------------------------------------------------
+	-- Nodal velocity-gradient reconstruction for SST
+	--------------------------------------------------------------
+	self.NodalVelocityGradient = nil
+
+	if self.turbViscMethod == "komegaSST" then
+		self.NodalVelocityGradient = NodalVelocityGradientFV1(self.approxSpace, u)
+		self.NodalVelocityGradient:set_log_wall_correction( self.WallDistance, self.roughness_length, self.ablOffset, true)
+	end
+	
 	
 	---------------------------------------------------------------------- Density
 	local Density = nil
@@ -1175,13 +1179,32 @@ end
 
 
 
+	self.LogViscosityCorrection = nil
+
+	local boolLogViscosityCorrection = true
+
 	if self.turbViscMethod=="no" then
 		EffectiveKinViscosity = KinMixViscosity
 	else
+
 		EffectiveKinViscosity = ScaleAddLinkerNumber()
 		EffectiveKinViscosity:add(1.0,KinMixViscosity)
-		EffectiveKinViscosity:add(Scale_RHO,KinTurbulentViscosity)
 
+		if boolLogViscosityCorrection
+			and self.turbViscMethod=="komegaSST"
+			and self.problem=="flow"
+			and self.H_0==0.0 then
+
+			self.LogViscosityCorrection = LogarithmicViscosityCorrectionFV1(self.WallDistance, self.roughness_length,self.ablOffset)
+
+			local CorrectedKinTurbulentViscosity = ScaleLinker()
+			CorrectedKinTurbulentViscosity:set_import_1(self.LogViscosityCorrection)
+			CorrectedKinTurbulentViscosity:set_import_2(KinTurbulentViscosity)
+			EffectiveKinViscosity:add(Scale_RHO,CorrectedKinTurbulentViscosity)
+
+		else
+			EffectiveKinViscosity:add(Scale_RHO,KinTurbulentViscosity)
+		end
 	end
 
 
@@ -1520,16 +1543,15 @@ myProblem.TurbulenceDiscretization = function (self)
 	
 	self.TurbulenceDisc:set_upwind(self.upwind_m)
 	self.TurbulenceDisc:set_wall_distance(self.WallDistanceSST)
-	self.TurbulenceDisc:set_wall_function(true,self.K_von_karman,self.roughness_length)
 	self.TurbulenceDisc:set_kinematic_viscosity(self.KinMixViscosity)
 
 	self.TurbulenceDisc:set_linearize_turbulent_viscosity(true)
 	self.TurbulenceDisc:set_linearize_destruction_coupling(true)
 	self.TurbulenceDisc:set_linearize_f2(true)
-	self.TurbulenceDisc:set_cross_diffusion_linearization(3)
+	self.TurbulenceDisc:set_cross_diffusion_linearization(0)
 	self.TurbulenceDisc:set_f1_regularization_length(1.0e-4)
 	self.TurbulenceDisc:set_linearize_exported_viscosity(true)
-	self.TurbulenceDisc:set_full_stress_production(true)
+	self.TurbulenceDisc:set_full_stress_production(false)
 	self.TurbulenceDisc:set_volume_fraction(self.NavierStokesDisc:volume_fraction())
 	self.TurbulenceDisc:set_turbulence_penalty(self.interface_value, 100000.0, 1000.0, 0.0, self.omegaWall)
 	
@@ -1537,7 +1559,7 @@ myProblem.TurbulenceDiscretization = function (self)
 	self.TurbulenceDisc:set_sustaining_terms(kAmbient, omegaAmbient)
 	self.TurbulenceDisc:set_linearize_velocity_gradient_scvf(false)
 	self.TurbulenceDisc:set_linearize_velocity_gradient_scv(false)
-	self.TurbulenceDisc:set_omega_reaction_integration(true)
+	self.TurbulenceDisc:set_omega_reaction_integration(true,self.roughness_length)
 	
 	print("Space Discretization (k-OMEGA SST) DONE")
 	
@@ -2145,6 +2167,10 @@ myProblem.OutputParameters = function (self)
 	out:select(self.EffectiveViscosity, "EffectiveViscosity")
 	out:select(self.TurbulentViscosity, "Mu_t")
 	
+	if self.LogViscosityCorrection ~= nil then
+		out:select( self.LogViscosityCorrection,"LogViscosityCorrection")
+	end
+	
 	out:select(self.RelVel, "RelVel")
 	out:select(self.NavierStokesDisc:particle_pressure(), "Ps")
 	out:select(self.NavierStokesDisc:particle_pressure_grad(), "DPs")
@@ -2685,7 +2711,129 @@ myProblem.SolveNonlinearProblemLimex = function (self, u, limex, NLSolver, time_
 		return Newton_Steps, Newton_Steps_fail, linsolver_calls_step, linsolver_steps_step, 0
 	end
 end
+--------------------------------------------------------------------------------
+-- Logarithmic velocity-gradient reconstruction test
+--------------------------------------------------------------------------------
 
+myProblem.CheckLogarithmicGradient = function(self, u, folder)
+
+    if self.turbViscMethod ~= "komegaSST" then
+        error("CheckLogarithmicGradient: SST model required.")
+    end
+
+    if self.problem ~= "flow" or self.H_0 ~= 0.0 then
+        error("CheckLogarithmicGradient: Pure-air flow required.")
+    end
+
+    print("============================================================")
+    print("LOGARITHMIC VELOCITY GRADIENT TEST")
+    print("============================================================")
+
+    ------------------------------------------------------------
+    -- Analytical logarithmic velocity profile
+    ------------------------------------------------------------
+
+    local kappa = self.K_von_karman
+    local z0 = self.roughness_length
+    local d0 = self.ablOffset
+
+    local uStar = kappa * self.inflow / math.log(1.0 + 20.0/z0)
+
+    local function analyticalU(height)
+
+        return (uStar/kappa) * math.log(1.0 + (height+d0)/z0)
+
+    end
+
+    if self.dim == 2 then
+
+        function LogarithmicTestU(x, y, t)
+            return analyticalU(y)
+        end
+
+    else
+
+        function LogarithmicTestU(x, y, z, t)
+            return analyticalU(z)
+        end
+
+    end
+
+    ------------------------------------------------------------
+    -- Prescribe the analytical numerical solution
+    ------------------------------------------------------------
+
+    u:set(0.0)
+
+    Interpolate("LogarithmicTestU", u, "u")
+    Interpolate(0.0, u, "v")
+
+    if self.dim == 3 then
+        Interpolate(0.0, u, "w")
+    end
+
+    Interpolate(0.0, u, "c")
+
+    u:enforce_consistent_type()
+
+    ------------------------------------------------------------
+    -- Create corrected velocity-gradient reconstruction
+    ------------------------------------------------------------
+
+    self.NodalVelocityGradientLog =NodalVelocityGradientFV1(self.approxSpace, u)
+
+    self.NodalVelocityGradientLog:set_log_wall_correction(self.WallDistance,z0,d0,true)
+
+    ------------------------------------------------------------
+    -- Update distance and reconstructed gradients
+    ------------------------------------------------------------
+
+    self.WallDistance:update()
+
+    self.NodalVelocityGradient:update()
+
+    self.NodalVelocityGradientLog:update()
+
+    ------------------------------------------------------------
+    -- Output reference parameters
+    ------------------------------------------------------------
+
+    print(string.format("uStar       = %.15e", uStar))
+    print(string.format("kappa       = %.15e", kappa))
+    print(string.format("z0          = %.15e", z0))
+    print(string.format("ABL offset  = %.15e", d0))
+
+    print(string.format("Bottom U    = %.15e",
+        analyticalU(0.0)))
+
+    print(string.format("Bottom dUdn = %.15e",uStar/(kappa*(d0+z0))))
+
+    ------------------------------------------------------------
+    -- Export numerical and corrected velocity gradients
+    ------------------------------------------------------------
+
+    local out = VTKOutput()
+
+    out:clear_selection()
+    out:select_all(false)
+
+    out:select_nodal("u", "u")
+    out:select_nodal("v", "v")
+
+    if self.dim == 3 then
+        out:select_nodal("w", "w")
+    end
+
+    out:select(self.WallDistanceSST, "WallDistance")
+    out:select(self.NodalVelocityGradient,"MeanGamma")
+    out:select(self.NodalVelocityGradientLog,"LogGamma")
+    out:print_subsets(folder .. "/LogarithmicGradientTest",u,self.geometry.allSubsets,0,0.0,true)
+
+    print("============================================================")
+    print("LOGARITHMIC GRADIENT TEST DONE")
+    print("============================================================")
+
+end
 --------------------------------------------------------------------------------
 -- CheckSSTEquilibrium
 --------------------------------------------------------------------------------
@@ -2832,14 +2980,7 @@ myProblem.CheckSSTEquilibrium = function(self, domainDisc, u, folder)
     outDefect:select_nodal("k", "Defect_K")
     outDefect:select_nodal("omega", "Defect_Omega")
 
-    outDefect:print_subsets(
-        folder .. "/SST_Equilibrium_Defect",
-        defect,
-        self.geometry.allSubsets,
-        0,
-        0.0,
-        true
-    )
+    outDefect:print_subsets( folder .. "/SST_Equilibrium_Defect", defect, self.geometry.allSubsets, 0, 0.0, true )
 
     print("============================================================")
     print("SST_DISCRETE_EQUILIBRIUM_TEST_DONE")
