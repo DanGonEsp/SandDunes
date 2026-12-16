@@ -140,7 +140,7 @@ params =
 	minConvRate = util.GetParamNumber("-minConvRate", 0.5),
 	
 	
-	max_newton_steps_steady_state=util.GetParamNumber("-max_newton_steps_steady_state", 220),
+	max_newton_steps_steady_state=util.GetParamNumber("-max_newton_steps_steady_state", 300),
 	SteadyAbsDefect = util.GetParamNumber("-SteadyAbsDefect", 1e-05),
 	SteadyRedDefect = util.GetParamNumber("-SteadyRedDefect", 1e-08),
 	NewtonUpdaterSteady = util.GetParamBool("-NewtonUpdaterSteady", true),
@@ -196,7 +196,7 @@ params =
 
 
 	
-			-- Physical phenomenon of simulation
+	-- Physical phenomenon of simulation
 	doSteadyState = util.GetParamBool("-doSteadyState", defaults.doSteadyState),
 	steadyStateOnly = util.GetParamBool("-steadyStateOnly", false),
 	boolSource = util.GetParamBool("-boolSource", false),
@@ -237,7 +237,6 @@ params =
 	beta1 = 0.075,
 	kIn = 1.0e-4,
 	omegaIn = 1.0,
-	dWall = 0.078125,
 	ablOffset = util.GetParamNumber("-ablOffset",0.0),
 	
 
@@ -283,7 +282,6 @@ params.DTmax = params.DT
 
 local c_init = params.c_init
 params.interface_value  = params.alpha_min/params.packing_factor
-params.omegaWall = 60.0 * params.nu_a / (params.beta1 * params.dWall * params.dWall)
 local algebraBlockSize = nil
 if params.turbViscMethod=="komegaSST" then
 	algebraBlockSize =  params.dim+4
@@ -298,9 +296,9 @@ params.algebraBlockSize = util.GetParamNumber("-algebraBlockSize",  algebraBlock
 ------------------------------------------------------------------------------------------
 
 local geometry = myProblem:GetGeometry(params)
-local requestedGrid = util.GetParam("-geom", "")
-if requestedGrid ~= "" then geometry.gridName = requestedGrid end
 params.gridName = geometry.gridName
+params.dWall = geometry.dWall
+params.omegaWall = 60.0 * params.nu_a / (params.beta1 * params.dWall * params.dWall)
 
 
 --------------------------------------------------------------------------------
@@ -453,7 +451,7 @@ op, NLSolver, NewtonSolverSteady, limex = myProblem:CreateSolver(domainDisc)
 -- Set up the Output (For printing variables)
 ------------------------------------------------------------------------------------------
 
-myProblem:UpdateParameters()
+myProblem:UpdateParameters(true)
 
 out = myProblem:OutputParameters()
 
@@ -511,7 +509,6 @@ if params.doSteadyState and step == 0 and not myProblem.loadedCheckPoint then
 		NewtonSolverSteady:add_step_update(myProblem.Normal)
 	end
 	if params.turbViscMethod == "komegaSST" then
-		NewtonSolverSteady:add_step_update(myProblem.WallDistance)
 		if myProblem.NodalVelocityGradient ~= nil then
 			NewtonSolverSteady:add_inner_step_update(myProblem.NodalVelocityGradient)
 		end
@@ -561,12 +558,16 @@ if params.turbViscMethod=="dyn" or params.turbViscMethod=="sma" then
 elseif params.turbViscMethod == "komegaSST" then
 
 	if params.timeMethod == "limex" then
-		NLSolver:add_step_update(myProblem.WallDistance)
+		if not params.boolFixVol then
+			NLSolver:add_step_update(myProblem.WallDistance)
+		end
 		if myProblem.NodalVelocityGradient ~= nil then
 			NLSolver:add_step_update(myProblem.NodalVelocityGradient)
 		end
 	else
-		NLSolver:add_inner_step_update(myProblem.WallDistance)
+		if not params.boolFixVol then
+			NLSolver:add_inner_step_update(myProblem.WallDistance)
+		end
 		if myProblem.NodalVelocityGradient ~= nil then
 			NLSolver:add_inner_step_update(myProblem.NodalVelocityGradient)
 		end

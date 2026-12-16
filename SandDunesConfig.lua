@@ -381,6 +381,15 @@ myProblem.GetGeometry = function(self, params)
     else
         error("Unknown problem: " .. tostring(params.problem)) exit();
     end
+    
+    -- Wall-normal resolution of the original mesh
+	if geometry.gridName == "Dune2D_quad_double.ugx" or geometry.gridName == "Dune3D_quad_double.ugx" then
+		geometry.dWall = 10.0 / (2^params.numRefs)
+	else
+		print("ERROR: Wall-normal mesh size not defined for " .. geometry.gridName)
+		exit()
+	end
+    
 	self.geometry = geometry
     return geometry
 end
@@ -643,6 +652,9 @@ myProblem.PrintingSettings = function (self)
 		print ("	Press norm scale	= " .. self.alphaPress)
 		print ("	Vol norm scale		= " .. self.alphaVol)
 	end
+	
+	print("    dWall     = " .. self.dWall)
+	print("    omegaWall = " .. self.omegaWall)
 
 end
 
@@ -837,7 +849,10 @@ myProblem.RegisterCallbacks = function(self)
 	------------------------------------------------------------
 	-- Smooth initial pressure near the dune
 	local function initialPressure(x)
-		x0=0
+		if self.problem == "flow" and self.H_0 == 0.0 then
+			return 0.0
+		end
+		x0 = 0
 		local amplitude = 0.005 * self.rho_a * self.inflow^2
 		local dx = (x - x0) / 0.5
 		return amplitude * math.exp(-0.5 * dx * dx)
@@ -874,6 +889,15 @@ myProblem.RegisterCallbacks = function(self)
 	end
 
 	local function InletOmega2d(x, y, t)
+		-- Temporary rough-wall omega test
+		if self.problem == "flow" and self.H_0 == 0.0 then
+
+			local h = self.dWall
+			local distance = math.max(y, h)
+
+			return uStar / ( kappa * math.sqrt(betaStar) * (distance + self.ablOffset + z0) )
+
+		end
 
 		if self.problem == "flatbed" then
 			local h = math.max(y - self.H_0, 0.25)
@@ -888,6 +912,16 @@ myProblem.RegisterCallbacks = function(self)
 	end
 
 	local function InletOmega3d(x, y, z, t)
+		-- Temporary rough-wall omega test
+		if self.problem == "flow" and self.H_0 == 0.0 then
+
+			local h = self.dWall
+
+			local distance = math.max(z, h)
+
+			return uStar / ( kappa * math.sqrt(betaStar) * (distance + self.ablOffset + z0) )
+
+		end
 
 		if self.problem == "flatbed" then
 			local h = math.max(z - self.H_0, 0.25)
@@ -911,6 +945,31 @@ myProblem.RegisterCallbacks = function(self)
 		local lowerWallZ = 0.0
 		local dLower = z - lowerWallZ
 		return math.max( dLower, 0.0)
+	end
+	
+	local function WallOmega2d(x, y, t)
+
+		local h = self.dWall
+
+		if math.abs(y - h) < 1.0e-8 then
+			return true, InletOmega2d(x, y, t)
+		end
+
+		return false, 0.0
+
+	end
+
+
+	local function WallOmega3d(x, y, z, t)
+
+		local h = self.dWall
+
+		if math.abs(z - h) < 1.0e-8 then
+			return true, InletOmega3d(x, y, z, t)
+		end
+
+		return false, 0.0
+
 	end
 	
 	------------------------------------------------------------
@@ -964,12 +1023,23 @@ myProblem.RegisterCallbacks = function(self)
 	------------------------------------------------------------
 
 	local function InitialU2d(x, y, t)
-		if self.problem == "avalanche" then return 0.0001 end
+		if self.problem == "avalanche" then
+			return 0.0001
+		end
+		if self.problem == "flow" and self.H_0 == 0.0 then
+			return inletSpeed(y)
+		end
 		return inletSpeed(y) * initialAirWeight2d(x, y)
 	end
 
+
 	local function InitialU3d(x, y, z, t)
-		if self.problem == "avalanche" then return 0.0001 end
+		if self.problem == "avalanche" then
+			return 0.0001
+		end
+		if self.problem == "flow" and self.H_0 == 0.0 then
+			return inletSpeed(z)
+		end
 		return inletSpeed(z) * initialAirWeight3d(x, y, z)
 	end
 	------------------------------------------------------------
@@ -1019,15 +1089,29 @@ myProblem.RegisterCallbacks = function(self)
 	------------------------------------------------------------
 
 	local function InitialK2d(x, y, t)
-		if self.problem == "avalanche" then return InletK2d(x, y, t) end
-		if self.problem == "flatbed" then return InletK2d(x, y, t) + 1.0e-5 end
-		return InletK2d(x, y, t) * initialAirWeight2d(x, y)+1e-05
+		if self.problem == "avalanche" then
+			return InletK2d(x, y, t)
+		end
+		if self.problem == "flow" and self.H_0 == 0.0 then
+			return InletK2d(x, y, t)
+		end
+		if self.problem == "flatbed" then
+			return InletK2d(x, y, t) + 1.0e-5
+		end
+		return InletK2d(x, y, t) * initialAirWeight2d(x, y) + 1.0e-5
 	end
 
 	local function InitialK3d(x, y, z, t)
-		if self.problem == "avalanche" then return InletK3d(x, y, z, t) end
-		if self.problem == "flatbed" then return InletK3d(x, y, z, t) + 1.0e-5 end
-		return InletK3d(x, y, z, t) * initialAirWeight3d(x, y, z) + 1e-05
+		if self.problem == "avalanche" then
+			return InletK3d(x, y, z, t)
+		end
+		if self.problem == "flow" and self.H_0 == 0.0 then
+			return InletK3d(x, y, z, t)
+		end
+		if self.problem == "flatbed" then
+			return InletK3d(x, y, z, t) + 1.0e-5
+		end
+		return InletK3d(x, y, z, t) * initialAirWeight3d(x, y, z) + 1.0e-5
 	end
 
 	------------------------------------------------------------
@@ -1035,21 +1119,33 @@ myProblem.RegisterCallbacks = function(self)
 	------------------------------------------------------------
 
 	local function InitialOmega2d(x, y, t)
-		if self.problem == "avalanche" then return InletOmega2d(x, y, t) end
-		if self.problem == "flatbed" then return InletOmega2d(x, y, t) end
-
+		if self.problem == "avalanche" then
+			return InletOmega2d(x, y, t)
+		end
+		if self.problem == "flow" and self.H_0 == 0.0 then
+			return InletOmega2d(x, y, t)
+		end
+		if self.problem == "flatbed" then
+			return InletOmega2d(x, y, t)
+		end
 		local weight = initialAirWeight2d(x, y)
-
-		return ((1.0 - weight) * self.omegaWall + weight * InletOmega2d(x, y, t))
+		return (1.0 - weight) * self.omegaWall + weight * InletOmega2d(x, y, t)
 	end
 
 	local function InitialOmega3d(x, y, z, t)
-		if self.problem == "avalanche" then return InletOmega3d(x, y, z, t) end
-		if self.problem == "flatbed" then return InletOmega3d(x, y, z, t) end
-
+		if self.problem == "avalanche" then
+			return InletOmega3d(x, y, z, t)
+		end
+		if self.problem == "flow" and self.H_0 == 0.0 then
+			return InletOmega3d(x, y, z, t)
+		end
+		if self.problem == "flatbed" then
+			return InletOmega3d(x, y, z, t)
+		end
+		
 		local weight = initialAirWeight3d(x, y, z)
-
 		return (1.0 - weight) * self.omegaWall + weight * InletOmega3d(x, y, z, t)
+
 	end
 
     if self.dim == 2 then
@@ -1064,6 +1160,7 @@ myProblem.RegisterCallbacks = function(self)
 		_G.InletK = InletK2d
 		_G.InletOmega = InletOmega2d
         _G.SandTopFlux = topFlux2d
+        _G.WallOmega = WallOmega2d
 		
 		_G.WallDistance = WallDistance2d
     else
@@ -1078,6 +1175,8 @@ myProblem.RegisterCallbacks = function(self)
 		_G.InletK = InletK3d
 		_G.InletOmega = InletOmega3d
         _G.SandTopFlux = topFlux3d
+        
+		_G.WallOmega = WallOmega3d
 		
 		
 		_G.WallDistance = WallDistance3d
@@ -1126,6 +1225,8 @@ myProblem.Clousures = function (self,u,Inner_total)
 	if self.turbViscMethod == "komegaSST" then
 		self.NodalVelocityGradient = NodalVelocityGradientFV1(self.approxSpace, u)
 		self.NodalVelocityGradient:set_log_wall_correction( self.WallDistance, self.roughness_length, self.ablOffset, true)
+		self.NodalVelocityGradient:set_log_wall_min_distance(self.dWall)
+		self.LogarithmicWallNormal = LogarithmicWallNormalFV1(self.NodalVelocityGradient)
 	end
 	
 	
@@ -1196,6 +1297,7 @@ myProblem.Clousures = function (self,u,Inner_total)
 			and self.H_0==0.0 then
 
 			self.LogViscosityCorrection = LogarithmicViscosityCorrectionFV1(self.WallDistance, self.roughness_length,self.ablOffset)
+			self.LogViscosityCorrection:set_log_wall_min_distance(self.dWall)
 
 			local CorrectedKinTurbulentViscosity = ScaleLinker()
 			CorrectedKinTurbulentViscosity:set_import_1(self.LogViscosityCorrection)
@@ -1418,12 +1520,14 @@ end
 -- UPDATE STATE-DEPENDENT PARAMETERS
 ------------------------------------------------------------
 
-myProblem.UpdateParameters = function (self)
+myProblem.UpdateParameters = function (self, forceWallDistance)
 	if self.turbViscMethod=="dyn" or self.turbViscMethod=="sma" then
 		self.KinTurbulentViscosity:update()
 	end
 	if self.turbViscMethod == "komegaSST" then
-		self.WallDistance:update()
+		if forceWallDistance or not self.boolFixVol then
+			self.WallDistance:update()
+		end
 		if self.NodalVelocityGradient ~= nil then
 			self.NodalVelocityGradient:update()
 		end
@@ -1539,7 +1643,7 @@ myProblem.TurbulenceDiscretization = function (self)
 	self.TurbulenceDisc:set_velocity(self.NavierStokesDisc:velocity_ip())
 	
 	-- Temporary SST reaction-diffusion stability test
-	self.TurbulenceDisc:set_velocity({0.0, 0.0})
+	--self.TurbulenceDisc:set_velocity({0.0, 0.0})
 	
 	self.TurbulenceDisc:set_upwind(self.upwind_m)
 	self.TurbulenceDisc:set_wall_distance(self.WallDistanceSST)
@@ -1559,7 +1663,22 @@ myProblem.TurbulenceDiscretization = function (self)
 	self.TurbulenceDisc:set_sustaining_terms(kAmbient, omegaAmbient)
 	self.TurbulenceDisc:set_linearize_velocity_gradient_scvf(false)
 	self.TurbulenceDisc:set_linearize_velocity_gradient_scv(false)
-	self.TurbulenceDisc:set_omega_reaction_integration(true,self.roughness_length)
+	self.TurbulenceDisc:set_omega_reaction_integration(false,self.roughness_length)
+	self.TurbulenceDisc:set_omega_blending_correction(false)
+	
+	-- Near-wall omega relaxation test
+	if self.problem == "flow"
+		and self.H_0 == 0.0
+		and self.ablOffset == 0.0 then
+
+		local h = self.dWall
+
+		local omegaRef = uStar / (kappa * math.sqrt(0.09) * (h + z0))
+		self.TurbulenceDisc:set_wall_omega_relaxation(10.0, h, omegaRef)
+		self.TurbulenceDisc:set_wall_omega_local_reference(false)
+		self.TurbulenceDisc:set_wall_normal(self.LogarithmicWallNormal)
+
+	end
 	
 	print("Space Discretization (k-OMEGA SST) DONE")
 	
@@ -1597,7 +1716,6 @@ myProblem.CreateBoundaryConditions = function(self, NavierStokesDisc, geometry)
 		else
 
 			local wall = NavierStokesWall(NavierStokesDisc)
-
 			wall:add("Bottom,BottomLeft,BottomRight")
 
 			if self.dim == 3 then
@@ -1683,15 +1801,20 @@ myProblem.CreateBoundaryConditions = function(self, NavierStokesDisc, geometry)
     if self.turbViscMethod=="komegaSST" then
 		local RANSBnd = DirichletBoundary()
 		if self.problem == "flow" or self.problem == "flatbed" then
-			RANSBnd:add("InletK","k", "Left,Top")
+			RANSBnd:add("InletK","k", "Left,Top,BottomLeft")
 			RANSBnd:add("InletOmega", "omega", "Left,Top")
 			if self.dim == 3 then
 				RANSBnd:add("InletK","k", "Back,Front")
 				RANSBnd:add("InletOmega", "omega", "Back,Front")
 			end
 			
-			RANSBnd:add("InletK", "k", "Bottom,BottomLeft,BottomRight")
-			RANSBnd:add("InletOmega", "omega", "Bottom,BottomLeft,BottomRight")
+			--[[if self.problem == "flow" and self.H_0 == 0.0 then
+				RANSBnd:add("WallOmega","omega",table.concat(geometry.innerSubsets, ","))
+			end]]
+			
+			--RANSBnd:add("InletK", "k", "Bottom,BottomRight")
+			RANSBnd:add("InletOmega", "omega", "BottomLeft")
+			--RANSBnd:add("InletOmega", "omega", "Bottom,BottomLeft,BottomRight")
 			--RANSBnd:add(30.64, "omega","Bottom,BottomLeft,BottomRight")
 
 			if self.dim == 3 then
@@ -1703,10 +1826,10 @@ myProblem.CreateBoundaryConditions = function(self, NavierStokesDisc, geometry)
 			--RANSBnd:add("InletOmega", "omega", "Right")
 			
 			
-			--[[local turbulenceOutlet = RANSTurbulenceOutflowFV1({"k", "omega"}, geometry.innerSubsets)
+			local turbulenceOutlet = RANSTurbulenceOutflowFV1({"k", "omega"}, geometry.innerSubsets)
 			turbulenceOutlet:set_velocity(NavierStokesDisc:velocity_ip())
 			turbulenceOutlet:add("Right")
-			table.insert(boundaries, turbulenceOutlet)]]
+			table.insert(boundaries, turbulenceOutlet)
 			
 		else
 			RANSBnd:add(0.0, "k", geometry.boundaries)
@@ -2201,6 +2324,9 @@ myProblem.OutputParameters = function (self)
 		out:select(self.TurbulenceDisc:sst_diagnostic(5), "SST_Dk")
 		out:select(self.TurbulenceDisc:sst_diagnostic(6), "SST_Pomega")
 		out:select(self.TurbulenceDisc:sst_diagnostic(7), "SST_Domega")
+		if self.LogarithmicWallNormal ~= nil then
+			out:select( self.LogarithmicWallNormal,"LogWallNormal")
+		end
 	end
 
 	print("Output file setting DONE")
@@ -2793,6 +2919,7 @@ myProblem.CheckLogarithmicGradient = function(self, u, folder)
     self.NodalVelocityGradient:update()
 
     self.NodalVelocityGradientLog:update()
+	self:UpdateParameters(true)
 
     ------------------------------------------------------------
     -- Output reference parameters
@@ -2852,7 +2979,7 @@ myProblem.CheckSSTEquilibrium = function(self, domainDisc, u, folder)
         error("CheckSSTEquilibrium: Pure-air flow required.")
     end
 
-    if self.ablOffset == nil or self.ablOffset <= 0.0 then
+    if self.ablOffset == nil or self.ablOffset < 0.0 then
         error("CheckSSTEquilibrium: Positive ABL offset required.")
     end
 
@@ -2871,8 +2998,7 @@ myProblem.CheckSSTEquilibrium = function(self, domainDisc, u, folder)
 	local zref = 20.0
 	local d0 = self.ablOffset
 
-	local uStar = kappa * self.inflow /
-		math.log(1.0 + zref/z0)
+	local uStar = kappa * self.inflow / math.log(1.0 + zref/z0)
 
 	local kRef = uStar*uStar / math.sqrt(betaStar)
 
@@ -2881,7 +3007,8 @@ myProblem.CheckSSTEquilibrium = function(self, domainDisc, u, folder)
 	end
 
 	local function equilibriumOmega(height)
-		return uStar / (kappa*math.sqrt(betaStar)*(height+d0+z0))
+		local h = self.dWall
+		return uStar / (kappa*math.sqrt(betaStar)*(math.max(height,h)+d0+z0))
 	end
 
 	if self.dim == 2 then
