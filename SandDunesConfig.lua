@@ -1289,7 +1289,7 @@ myProblem.Clousures = function (self,u,Inner_total)
 	else
 
 		EffectiveKinViscosity = ScaleAddLinkerNumber()
-		EffectiveKinViscosity:add(1.0,KinMixViscosity)
+		EffectiveKinViscosity:add(0.0,KinMixViscosity)
 
 		if boolLogViscosityCorrection
 			and self.turbViscMethod=="komegaSST"
@@ -1663,7 +1663,7 @@ myProblem.TurbulenceDiscretization = function (self)
 	self.TurbulenceDisc:set_sustaining_terms(kAmbient, omegaAmbient)
 	self.TurbulenceDisc:set_linearize_velocity_gradient_scvf(false)
 	self.TurbulenceDisc:set_linearize_velocity_gradient_scv(false)
-	self.TurbulenceDisc:set_omega_reaction_integration(false,self.roughness_length)
+	self.TurbulenceDisc:set_omega_reaction_integration(true,self.roughness_length)
 	self.TurbulenceDisc:set_omega_blending_correction(false)
 	
 	-- Near-wall omega relaxation test
@@ -1675,7 +1675,8 @@ myProblem.TurbulenceDiscretization = function (self)
 
 		local omegaRef = uStar / (kappa * math.sqrt(0.09) * (h + z0))
 		self.TurbulenceDisc:set_wall_omega_relaxation(10.0, h, omegaRef)
-		self.TurbulenceDisc:set_wall_omega_local_reference(false)
+		self.TurbulenceDisc:set_wall_omega_local_reference(true)
+		self.TurbulenceDisc:set_wall_omega_equilibrium_correction(true)
 		self.TurbulenceDisc:set_wall_normal(self.LogarithmicWallNormal)
 
 	end
