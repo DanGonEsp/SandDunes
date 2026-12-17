@@ -17,7 +17,7 @@ local myProblem=require("SandDunesConfig")
 -- Problem
 ------------------------------------------------------------------------------------------
 
-local problem = util.GetParam("-problem", "flow", "flow, avalanche or flatbed")
+local problem = util.GetParam("-problem", "log", "flow, avalanche log or flatbed")
 local problemTag
 if problem == "flow" then
     problemTag = "MultiphaseFlow"
@@ -25,6 +25,8 @@ elseif problem == "flatbed" then
     problemTag = "FlatBed"
 elseif problem == "avalanche" then
     problemTag = "Avalanche"
+elseif problem == "log" then
+    problemTag = "Log"
 else
     error("Unknown problem: " .. problem)
 end
@@ -62,7 +64,7 @@ end
 ------------------------------------------------------------------------------------------
 local csvfile = require "simplecsv"
 local inputTable
-if problem == "flow" or problem == "flatbed" then
+if problem == "flow" or problem == "flatbed" or problem == "log" then
     inputTable = "./FlowTable_in.csv"
 else
     inputTable = "./AvalancheTable_in.csv"

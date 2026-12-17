@@ -203,7 +203,7 @@ end
 -- DEFAULT Parameters
 --------------------------------------------------------------------------------
 myProblem.GetCaseDefaults = function(self, problem)
-	if problem == "flow" then
+	if problem == "flow" or problem == "log" then
 		return {
 			file_name = "Dune",
 			numRefs = 6,
@@ -353,7 +353,7 @@ myProblem.GetGeometry = function(self, params)
 
     local geometry = {}
 
-    if params.problem == "flow" or params.problem == "flatbed" then
+    if params.problem == "flow" or params.problem == "flatbed" or params.problem == "log" then
         geometry.gridName = "Dune" .. params.dim .. "D_" .. params.elem_type .. "_double.ugx"
         geometry.innerSubsets = {"Inner", "Inner2"}
 		geometry.allSubsets = "Inner,Inner2,Left,Right,Top,Bottom,BottomLeft,BottomRight"
@@ -849,7 +849,7 @@ myProblem.RegisterCallbacks = function(self)
 	------------------------------------------------------------
 	-- Smooth initial pressure near the dune
 	local function initialPressure(x)
-		if self.problem == "flow" and self.H_0 == 0.0 then
+		if (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
 			return 0.0
 		end
 		x0 = 0
@@ -890,7 +890,7 @@ myProblem.RegisterCallbacks = function(self)
 
 	local function InletOmega2d(x, y, t)
 		-- Temporary rough-wall omega test
-		if self.problem == "flow" and self.H_0 == 0.0 then
+		if (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
 
 			local h = self.dWall
 			local distance = math.max(y, h)
@@ -913,7 +913,7 @@ myProblem.RegisterCallbacks = function(self)
 
 	local function InletOmega3d(x, y, z, t)
 		-- Temporary rough-wall omega test
-		if self.problem == "flow" and self.H_0 == 0.0 then
+		if (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
 
 			local h = self.dWall
 
@@ -1026,7 +1026,7 @@ myProblem.RegisterCallbacks = function(self)
 		if self.problem == "avalanche" then
 			return 0.0001
 		end
-		if self.problem == "flow" and self.H_0 == 0.0 then
+		if (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
 			return inletSpeed(y)
 		end
 		return inletSpeed(y) * initialAirWeight2d(x, y)
@@ -1037,7 +1037,7 @@ myProblem.RegisterCallbacks = function(self)
 		if self.problem == "avalanche" then
 			return 0.0001
 		end
-		if self.problem == "flow" and self.H_0 == 0.0 then
+		if (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
 			return inletSpeed(z)
 		end
 		return inletSpeed(z) * initialAirWeight3d(x, y, z)
@@ -1057,7 +1057,7 @@ myProblem.RegisterCallbacks = function(self)
 	------------------------------------------------------------
 	local function InitialC2d(x, y)
 		local sigma = 5
-        if self.problem == "flow" then
+        if (self.problem == "flow" or self.problem == "log") then
             local dx = math.abs((x - 20.0) / sigma)
             local height = self.H_0 * math.exp(-0.5*(dx^4)) - 0.01
             if y > height then return 0.0 end
@@ -1092,7 +1092,7 @@ myProblem.RegisterCallbacks = function(self)
 		if self.problem == "avalanche" then
 			return InletK2d(x, y, t)
 		end
-		if self.problem == "flow" and self.H_0 == 0.0 then
+		if (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
 			return InletK2d(x, y, t)
 		end
 		if self.problem == "flatbed" then
@@ -1105,7 +1105,7 @@ myProblem.RegisterCallbacks = function(self)
 		if self.problem == "avalanche" then
 			return InletK3d(x, y, z, t)
 		end
-		if self.problem == "flow" and self.H_0 == 0.0 then
+		if (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
 			return InletK3d(x, y, z, t)
 		end
 		if self.problem == "flatbed" then
@@ -1122,7 +1122,7 @@ myProblem.RegisterCallbacks = function(self)
 		if self.problem == "avalanche" then
 			return InletOmega2d(x, y, t)
 		end
-		if self.problem == "flow" and self.H_0 == 0.0 then
+		if (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
 			return InletOmega2d(x, y, t)
 		end
 		if self.problem == "flatbed" then
@@ -1136,7 +1136,7 @@ myProblem.RegisterCallbacks = function(self)
 		if self.problem == "avalanche" then
 			return InletOmega3d(x, y, z, t)
 		end
-		if self.problem == "flow" and self.H_0 == 0.0 then
+		if (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
 			return InletOmega3d(x, y, z, t)
 		end
 		if self.problem == "flatbed" then
@@ -1287,13 +1287,14 @@ myProblem.Clousures = function (self,u,Inner_total)
 	if self.turbViscMethod=="no" then
 		EffectiveKinViscosity = KinMixViscosity
 	else
-
+		local facVisc = 1.0
+		if self.problem == "log" then facVisc = 0.0 end
 		EffectiveKinViscosity = ScaleAddLinkerNumber()
-		EffectiveKinViscosity:add(0.0,KinMixViscosity)
+		EffectiveKinViscosity:add(facVisc,KinMixViscosity)
 
 		if boolLogViscosityCorrection
 			and self.turbViscMethod=="komegaSST"
-			and self.problem=="flow"
+			and (self.problem == "flow" or self.problem == "log")
 			and self.H_0==0.0 then
 
 			self.LogViscosityCorrection = LogarithmicViscosityCorrectionFV1(self.WallDistance, self.roughness_length,self.ablOffset)
@@ -1647,8 +1648,13 @@ myProblem.TurbulenceDiscretization = function (self)
 	
 	self.TurbulenceDisc:set_upwind(self.upwind_m)
 	self.TurbulenceDisc:set_wall_distance(self.WallDistanceSST)
-	self.TurbulenceDisc:set_kinematic_viscosity(self.KinMixViscosity)
-
+	
+	if self.problem == "log" then
+		self.TurbulenceDisc:set_kinematic_viscosity(0.0)
+	else
+		self.TurbulenceDisc:set_kinematic_viscosity(self.KinMixViscosity)
+	end
+	
 	self.TurbulenceDisc:set_linearize_turbulent_viscosity(true)
 	self.TurbulenceDisc:set_linearize_destruction_coupling(true)
 	self.TurbulenceDisc:set_linearize_f2(true)
@@ -1667,7 +1673,7 @@ myProblem.TurbulenceDiscretization = function (self)
 	self.TurbulenceDisc:set_omega_blending_correction(false)
 	
 	-- Near-wall omega relaxation test
-	if self.problem == "flow"
+	if (self.problem == "flow" or self.problem == "log")
 		and self.H_0 == 0.0
 		and self.ablOffset == 0.0 then
 
@@ -1694,7 +1700,7 @@ myProblem.CreateBoundaryConditions = function(self, NavierStokesDisc, geometry)
     local inlet = NavierStokesInflowFV1M(NavierStokesDisc)
 	local dirichlet = DirichletBoundary()
 
-    if self.problem == "flow" then
+    if (self.problem == "flow" or self.problem == "log") then
         inlet:add("SandInflow", "SandInflow", "Left,Top")
         if self.dim == 3 then
 			inlet:add("SandInflow", "SandInflow", "Back,Front")
@@ -1801,7 +1807,7 @@ myProblem.CreateBoundaryConditions = function(self, NavierStokesDisc, geometry)
 
     if self.turbViscMethod=="komegaSST" then
 		local RANSBnd = DirichletBoundary()
-		if self.problem == "flow" or self.problem == "flatbed" then
+		if (self.problem == "flow" or self.problem == "log") or self.problem == "flatbed" then
 			RANSBnd:add("InletK","k", "Left,Top,BottomLeft")
 			RANSBnd:add("InletOmega", "omega", "Left,Top")
 			if self.dim == 3 then
