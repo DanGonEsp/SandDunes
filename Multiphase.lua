@@ -17,7 +17,7 @@ local myProblem=require("SandDunesConfig")
 -- Problem
 ------------------------------------------------------------------------------------------
 
-local problem = util.GetParam("-problem", "log", "flow, avalanche log or flatbed")
+local problem = util.GetParam("-problem", "flow", "flow, avalanche log or flatbed")
 local problemTag
 if problem == "flow" then
     problemTag = "MultiphaseFlow"

@@ -1642,6 +1642,7 @@ myProblem.TurbulenceDiscretization = function (self)
 	local uStar = kappa * self.inflow / math.log(1.0 + 20.0/z0)
 	
 	self.TurbulenceDisc:set_velocity(self.NavierStokesDisc:velocity_ip())
+	self.TurbulenceDisc:set_density(self.rho_a)
 	
 	-- Temporary SST reaction-diffusion stability test
 	--self.TurbulenceDisc:set_velocity({0.0, 0.0})
@@ -1833,7 +1834,7 @@ myProblem.CreateBoundaryConditions = function(self, NavierStokesDisc, geometry)
 			--RANSBnd:add("InletOmega", "omega", "Right")
 			
 			
-			local turbulenceOutlet = RANSTurbulenceOutflowFV1({"k", "omega"}, geometry.innerSubsets)
+			local turbulenceOutlet = RANSTurbulenceOutflowFV1(self.TurbulenceDisc)
 			turbulenceOutlet:set_velocity(NavierStokesDisc:velocity_ip())
 			turbulenceOutlet:add("Right")
 			table.insert(boundaries, turbulenceOutlet)
