@@ -1244,92 +1244,116 @@ myProblem.Clousures = function (self,u,Inner_total)
 
 	self.Density = Density
 
+
 	---------------------------------------------------------------------- Viscosity
 
-	local Inverse_RHO = InverseLinker();
-	Inverse_RHO:divide(1.0,Density);
+	local Inverse_RHO = InverseLinker()
+	Inverse_RHO:divide(1.0, Density)
 
 	local AirDensity = ConstUserNumber(self.rho_a)
 
-	local Scale_RHO = ScaleLinker();
+	local Scale_RHO = ScaleLinker()
 	Scale_RHO:set_import_1(Inverse_RHO)
 	Scale_RHO:set_import_2(AirDensity)
 
-	local KinMixViscosity = ScaleLinker();
-	KinMixViscosity:set_import_1(Inverse_RHO)
-	
+	local KinMixViscosity = ScaleLinker()
+
+	if self.turbViscMethod == "komegaSST" then
+		KinMixViscosity:set_import_1(1.0 / self.rho_a)
+	else
+		KinMixViscosity:set_import_1(Inverse_RHO)
+	end
 
 	local EffectiveKinViscosity = nil
+	local EffectiveViscosity = nil
 	local KinTurbulentViscosity = nil
+	local TurbulentViscosity = nil
 	local TurbulenceDisc = nil
-	if self.turbViscMethod=="no" then
+	
+	if self.turbViscMethod == "no" then
 		KinTurbulentViscosity = 0.0
-	elseif self.turbViscMethod=="dyn" or self.turbViscMethod=="sma" then
+
+	elseif self.turbViscMethod == "dyn" or self.turbViscMethod == "sma" then
+
 		if self.turbViscMethod == "dyn" then
-			KinTurbulentViscosity = FV1DynamicTurbViscData(self.approxSpace,u)
+			KinTurbulentViscosity = FV1DynamicTurbViscData( self.approxSpace, u)
 		else
-			KinTurbulentViscosity = FV1SmagorinskyTurbViscData(self.approxSpace,u,self.modellconstant)
+			KinTurbulentViscosity = FV1SmagorinskyTurbViscData( self.approxSpace, u, self.modellconstant)
 		end
-		KinTurbulentViscosity:set_turbulence_zero_bnd(self.geometry.boundaries)
+
+		KinTurbulentViscosity:set_turbulence_zero_bnd( self.geometry.boundaries)
+
 		KinTurbulentViscosity:set_kinematic_viscosity(0.0)
-		
-	elseif self.turbViscMethod=="komegaSST" then
+
+	elseif self.turbViscMethod == "komegaSST" then
+
 		TurbulenceDisc = RANSTurbulenceFV1({"k", "omega"}, Inner_total)
-		KinTurbulentViscosity = TurbulenceDisc:turbulent_kinematic_viscosity()
 	end
 
+	----------------------------------------------------------------------
+	-- Effective viscosity
+	----------------------------------------------------------------------
 
+	if self.turbViscMethod == "komegaSST" then
 
-	self.LogViscosityCorrection = nil
+		EffectiveViscosity = TurbulenceDisc:turbulent_dynamic_viscosity()
 
-	local boolLogViscosityCorrection = true
+		EffectiveKinViscosity = ScaleLinker()
 
-	if self.turbViscMethod=="no" then
-		EffectiveKinViscosity = KinMixViscosity
+		EffectiveKinViscosity:set_import_1(Inverse_RHO)
+		EffectiveKinViscosity:set_import_2(EffectiveViscosity)
+
 	else
-		local facVisc = 1.0
-		if self.problem == "log" then facVisc = 0.0 end
-		EffectiveKinViscosity = ScaleAddLinkerNumber()
-		EffectiveKinViscosity:add(facVisc,KinMixViscosity)
 
-		if boolLogViscosityCorrection
-			and self.turbViscMethod=="komegaSST"
-			and (self.problem == "flow" or self.problem == "log")
-			and self.H_0==0.0 then
+		if self.turbViscMethod == "no" then
 
-			self.LogViscosityCorrection = LogarithmicViscosityCorrectionFV1(self.WallDistance, self.roughness_length,self.ablOffset)
-			self.LogViscosityCorrection:set_log_wall_min_distance(self.dWall)
-
-			local CorrectedKinTurbulentViscosity = ScaleLinker()
-			CorrectedKinTurbulentViscosity:set_import_1(self.LogViscosityCorrection)
-			CorrectedKinTurbulentViscosity:set_import_2(KinTurbulentViscosity)
-			EffectiveKinViscosity:add(Scale_RHO,CorrectedKinTurbulentViscosity)
+			EffectiveKinViscosity = KinMixViscosity
 
 		else
-			EffectiveKinViscosity:add(Scale_RHO,KinTurbulentViscosity)
+
+			local facVisc = 1.0
+
+			if self.problem == "log" then
+				facVisc = 0.0
+			end
+
+			EffectiveKinViscosity = ScaleAddLinkerNumber()
+
+			EffectiveKinViscosity:add(
+				facVisc, KinMixViscosity)
+
+			EffectiveKinViscosity:add(
+				Scale_RHO, KinTurbulentViscosity)
+
 		end
+
+		EffectiveViscosity = ScaleLinker()
+
+		EffectiveViscosity:set_import_1(Density)
+		EffectiveViscosity:set_import_2(EffectiveKinViscosity)
+
+		TurbulentViscosity = ScaleLinker()
+
+		TurbulentViscosity:set_import_1(AirDensity)
+		TurbulentViscosity:set_import_2(KinTurbulentViscosity)
+
 	end
 
-
-
-
-	local EffectiveViscosity = ScaleLinker();
-	EffectiveViscosity:set_import_1(Density)
-	EffectiveViscosity:set_import_2(EffectiveKinViscosity)
-
-
+	----------------------------------------------------------------------
 
 	local DiffusionViscosity = nil
-	if self.turbViscMethod=="no" then
-		DiffusionViscosity = ConstUserNumber(self.rho_a * self.nu_a)
+
+	if self.turbViscMethod == "no" then
+
+		DiffusionViscosity =
+			ConstUserNumber(self.rho_a * self.nu_a)
+
 	else
-		DiffusionViscosity = ConstUserNumber(self.rho_a * self.nu_a)
+
+		DiffusionViscosity =
+			ConstUserNumber(self.rho_a * self.nu_a)
+
 	end
-
-
-	local TurbulentViscosity = ScaleLinker();
-	TurbulentViscosity:set_import_1(AirDensity)
-	TurbulentViscosity:set_import_2(KinTurbulentViscosity)
 
 	self.TurbulenceDisc = TurbulenceDisc
 	self.TurbulentViscosity = TurbulentViscosity
@@ -1447,8 +1471,9 @@ myProblem.Clousures = function (self,u,Inner_total)
 	SatSaltFlux:set_direction_mode(2)
 	SatSaltFlux:set_use_wall_stress(true)
 	SatSaltFlux:set_use_delta_gamma(false)
-	SatSaltFlux:set_turbulent_kinematic_viscosity(self.KinTurbulentViscosity)
+	SatSaltFlux:set_dynamic_viscosity(self.EffectiveViscosity)
 	SatSaltFlux:set_normal(self.Normal)
+	
 	self.SatSaltFlux = SatSaltFlux
 	
 	---------------------------------------------------------------------- AvalancheFlux
@@ -1643,10 +1668,6 @@ myProblem.TurbulenceDiscretization = function (self)
 	
 	self.TurbulenceDisc:set_velocity(self.NavierStokesDisc:velocity_ip())
 	self.TurbulenceDisc:set_density(self.rho_a)
-	
-	-- Temporary SST reaction-diffusion stability test
-	--self.TurbulenceDisc:set_velocity({0.0, 0.0})
-	
 	self.TurbulenceDisc:set_upwind(self.upwind_m)
 	self.TurbulenceDisc:set_wall_distance(self.WallDistanceSST)
 	
@@ -1672,6 +1693,8 @@ myProblem.TurbulenceDiscretization = function (self)
 	self.TurbulenceDisc:set_linearize_velocity_gradient_scv(false)
 	self.TurbulenceDisc:set_omega_reaction_integration(true,self.roughness_length)
 	self.TurbulenceDisc:set_omega_blending_correction(false)
+	self.TurbulenceDisc:set_use_max_viscosity(true)
+	self.TurbulenceDisc:set_use_max_diffusion(true)
 	
 	-- Near-wall omega relaxation test
 	if (self.problem == "flow" or self.problem == "log")
@@ -1685,6 +1708,17 @@ myProblem.TurbulenceDiscretization = function (self)
 		self.TurbulenceDisc:set_wall_omega_local_reference(true)
 		self.TurbulenceDisc:set_wall_omega_equilibrium_correction(true)
 		self.TurbulenceDisc:set_wall_normal(self.LogarithmicWallNormal)
+
+	end
+	
+	self.LogViscosityCorrection = nil
+	local boolLogViscosityCorrection = true
+	
+	if boolLogViscosityCorrection and (self.problem == "flow" or self.problem == "log") and self.H_0 == 0.0 then
+
+		self.LogViscosityCorrection = LogarithmicViscosityCorrectionFV1( self.WallDistance, self.roughness_length, self.ablOffset)
+		self.LogViscosityCorrection:set_log_wall_min_distance( self.dWall)
+		self.TurbulenceDisc:set_log_viscosity_correction(self.LogViscosityCorrection)
 
 	end
 	
@@ -2296,8 +2330,9 @@ myProblem.OutputParameters = function (self)
 	out:select(self.NavierStokesDisc:mix_viscosity(), "Mu_phi")
 	out:select(self.NavierStokesDisc:mu_i_viscosity(), "Mu_I")
 	out:select(self.EffectiveViscosity, "EffectiveViscosity")
-	out:select(self.TurbulentViscosity, "Mu_t")
-	
+	if self.TurbulentViscosity ~= nil then
+		out:select(self.TurbulentViscosity, "Mu_t")
+	end
 	if self.LogViscosityCorrection ~= nil then
 		out:select( self.LogViscosityCorrection,"LogViscosityCorrection")
 	end
